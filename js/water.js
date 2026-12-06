@@ -1,82 +1,175 @@
 import * as THREE from 'three';
+import { canvasTex, normalMapFromHeight, heightCanvas } from './util.js';
 
 /**
- * WaterPond - a damped 2D wave equation on a heightfield.
+ * WaterPond - an organic pond surface driven by a damped 2D wave equation.
  *
- * The water is simulated as a grid of heights and rendered as a displaced
- * plane. Pointer drags and petal impacts inject impulses; the surface then
- * propagates and decays the ripples.
+ * The wave simulation runs on a rectangular grid; the rendered surface is a
+ * polar mesh whose outer ring follows the pond's boundary spline, so the water
+ * outline is organic while the physics stays simple.
  */
 export class WaterPond {
   constructor({
-    width = 4.8,
-    depth = 3.4,
-    segX = 72,
-    segY = 52,
+    boundary,
     center = new THREE.Vector3(0, -0.16, 0),
-  } = {}) {
-    this.width = width;
-    this.depth = depth;
+    simHalf = { x: 7.0, z: 5.0 },
+    segX = 112,
+    segY = 80,
+    rings = 48,
+    sectors = 192,
+  }) {
+    this.boundary = boundary;
+    this.center = center.clone();
+    this.simHalf = simHalf;
     this.segX = segX;
     this.segY = segY;
-    this.center = center.clone();
 
-    const W = segX + 1;
-    const count = W * (segY + 1);
+    const W = segX + 1, H = segY + 1;
+    const count = W * H;
     this.cur = new Float32Array(count);
     this.prev = new Float32Array(count);
     this.next = new Float32Array(count);
 
-    const geo = new THREE.PlaneGeometry(width, depth, segX, segY);
-    geo.rotateX(-Math.PI / 2);
+    /* ---------- rendered surface: polar mesh inside the boundary ---------- */
+    const R = rings, S = sectors;
+    const verts = 1 + R * S;
+    const pos = new Float32Array(verts * 3);
+    const uv = new Float32Array(verts * 2);
+    this.baseXZ = new Float32Array(verts * 2);
+    const idx = [];
+    // center vertex
+    this.baseXZ[0] = 0; this.baseXZ[1] = 0;
+    uv[0] = 0; uv[1] = 0;
+    for (let i = 1; i <= R; i++) {
+      const f = i / R;
+      for (let s = 0; s < S; s++) {
+        const th = (s / S) * Math.PI * 2;
+        const b = boundary(th);
+        const vi = 1 + (i - 1) * S + s;
+        const x = b.x * f, z = b.y * f;
+        this.baseXZ[vi * 2] = x;
+        this.baseXZ[vi * 2 + 1] = z;
+        pos[vi * 3] = x;
+        pos[vi * 3 + 2] = z;
+        uv[vi * 2] = x * 0.35;
+        uv[vi * 2 + 1] = z * 0.35;
+      }
+    }
+    for (let s = 0; s < S; s++) {
+      idx.push(0, 1 + ((s + 1) % S), 1 + s);
+    }
+    for (let i = 1; i < R; i++) {
+      for (let s = 0; s < S; s++) {
+        const a = 1 + (i - 1) * S + s;
+        const b = 1 + (i - 1) * S + ((s + 1) % S);
+        const c = a + S;
+        const d = b + S;
+        idx.push(a, b, c, b, d, c);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
     this.geometry = geo;
-    this.base = Float32Array.from(geo.attributes.position.array);
+    this.rings = R;
+    this.sectors = S;
+
+    /* ---------- water material ---------- */
+    const rippleHeight = heightCanvas(256, (ctx, s) => {
+      const img = ctx.createImageData(s, s);
+      const n = (x, y) => Math.sin(x * 0.21 + Math.sin(y * 0.13) * 2.0) * 0.5 + Math.sin(y * 0.27 + Math.cos(x * 0.11) * 1.6) * 0.5;
+      for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+        const v = 128 + n(x, y) * 60 + (Math.random() - 0.5) * 18;
+        const i = (y * s + x) * 4;
+        img.data[i] = img.data[i + 1] = img.data[i + 2] = Math.max(0, Math.min(255, v));
+        img.data[i + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+    });
+    const rippleNormal = normalMapFromHeight(rippleHeight, 2.5);
+    rippleNormal.repeat.set(3, 3);
+    this.rippleNormal = rippleNormal;
 
     this.material = new THREE.MeshPhysicalMaterial({
-      color: 0x6aa7b4,
-      roughness: 0.08,
-      metalness: 0.2,
+      color: 0x5e8f98,
+      roughness: 0.06,
+      metalness: 0.15,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.72,
       clearcoat: 1,
-      clearcoatRoughness: 0.1,
-      side: THREE.DoubleSide,
+      clearcoatRoughness: 0.08,
+      normalMap: rippleNormal,
+      normalScale: new THREE.Vector2(0.35, 0.35),
     });
 
     this.mesh = new THREE.Mesh(geo, this.material);
     this.mesh.position.copy(this.center);
     this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
+
+    /* ---------- shoreline foam ---------- */
+    {
+      const p = [], ix = [];
+      const foamRings = [0.94, 0.975, 1.0];
+      for (let s = 0; s <= S; s++) {
+        const th = (s / S) * Math.PI * 2;
+        const b = boundary(th);
+        for (const f of foamRings) {
+          p.push(b.x * f, 0.004 + (1 - f) * 0.0, b.y * f);
+        }
+      }
+      for (let s = 0; s < S; s++) {
+        const a = s * 3;
+        ix.push(a, a + 3, a + 1, a + 1, a + 3, a + 4);
+        ix.push(a + 1, a + 4, a + 2, a + 2, a + 4, a + 5);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+      g.setIndex(ix);
+      g.computeVertexNormals();
+      this.foam = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
+        color: 0xffe8ee, transparent: true, opacity: 0.14, blending: THREE.AdditiveBlending,
+        depthWrite: false, side: THREE.DoubleSide,
+      }));
+      this.foam.position.copy(this.center).add(new THREE.Vector3(0, 0.02, 0));
+      this.foam.renderOrder = 2;
+    }
   }
 
-  _index(i, j) { return j * (this.segX + 1) + i; }
+  isInside(x, z) {
+    const th = Math.atan2(z, x);
+    const b = this.boundary(th);
+    return Math.hypot(x, z) <= Math.hypot(b.x, b.y) + 0.02;
+  }
 
-  /** height of the water surface in world space, or null outside the pond */
   heightAt(x, z) {
-    const u = (x - this.center.x) / this.width + 0.5;
-    const v = (z - this.center.z) / this.depth + 0.5;
-    if (u < 0 || u > 1 || v < 0 || v > 1) return null;
-    const fx = u * this.segX, fy = v * this.segY;
-    const i0 = Math.min(this.segX - 1, Math.floor(fx)), j0 = Math.min(this.segY - 1, Math.floor(fy));
-    const tx = fx - i0, ty = fy - j0;
-    const h00 = this.cur[this._index(i0, j0)], h10 = this.cur[this._index(i0 + 1, j0)];
-    const h01 = this.cur[this._index(i0, j0 + 1)], h11 = this.cur[this._index(i0 + 1, j0 + 1)];
+    if (!this.isInside(x, z)) return null;
+    const gx = (x / this.simHalf.x + 0.5) * this.segX;
+    const gy = (z / this.simHalf.z + 0.5) * this.segY;
+    if (gx < 0 || gy < 0 || gx > this.segX || gy > this.segY) return null;
+    const i0 = Math.min(this.segX - 1, Math.floor(gx));
+    const j0 = Math.min(this.segY - 1, Math.floor(gy));
+    const tx = gx - i0, ty = gy - j0;
+    const W = this.segX + 1;
+    const h00 = this.cur[j0 * W + i0], h10 = this.cur[j0 * W + i0 + 1];
+    const h01 = this.cur[(j0 + 1) * W + i0], h11 = this.cur[(j0 + 1) * W + i0 + 1];
     const h = (h00 * (1 - tx) + h10 * tx) * (1 - ty) + (h01 * (1 - tx) + h11 * tx) * ty;
     return this.center.y + h;
   }
 
-  /** drop an impulse into the surface (world space) */
   stir(x, z, strength = 1) {
-    const u = (x - this.center.x) / this.width + 0.5;
-    const v = (z - this.center.z) / this.depth + 0.5;
-    if (u < 0 || u > 1 || v < 0 || v > 1) return false;
-    const cx = u * this.segX, cy = v * this.segY;
-    const radius = 3.2;
-    for (let j = Math.max(1, Math.floor(cy - radius)); j <= Math.min(this.segY - 1, Math.ceil(cy + radius)); j++) {
-      for (let i = Math.max(1, Math.floor(cx - radius)); i <= Math.min(this.segX - 1, Math.ceil(cx + radius)); i++) {
-        const d = Math.hypot(i - cx, j - cy);
-        const w = Math.exp(-(d * d) / (radius * 0.55));
-        this.cur[this._index(i, j)] += strength * w * 0.05;
+    if (!this.isInside(x, z)) return false;
+    const gx = (x / this.simHalf.x + 0.5) * this.segX;
+    const gy = (z / this.simHalf.z + 0.5) * this.segY;
+    const radius = 3.4;
+    const W = this.segX + 1;
+    for (let j = Math.max(1, Math.floor(gy - radius)); j <= Math.min(this.segY - 1, Math.ceil(gy + radius)); j++) {
+      for (let i = Math.max(1, Math.floor(gx - radius)); i <= Math.min(this.segX - 1, Math.ceil(gx + radius)); i++) {
+        const d = Math.hypot(i - gx, j - gy);
+        const w = Math.exp(-(d * d) / (radius * 0.5));
+        this.cur[j * W + i] += strength * w * 0.05;
       }
     }
     return true;
@@ -89,18 +182,21 @@ export class WaterPond {
     this._sync();
   }
 
-  update(dt) {
+  update(dt, t = 0) {
     const steps = 2;
     const h = Math.min(dt, 0.05) / steps;
-    for (let s = 0; s < steps; s++) this._wave(h);
+    for (let s = 0; s < steps; s++) this._wave();
     this._sync();
+    // drift the ripple normal map
+    this.rippleNormal.offset.set(t * 0.02, t * 0.013);
+    this.foam.material.opacity = 0.1 + Math.abs(Math.sin(t * 0.7)) * 0.06;
   }
 
   _wave() {
     const { segX, segY, cur, prev, next } = this;
     const W = segX + 1;
-    const c2 = 0.24;
-    const damp = 0.986;
+    const c2 = 0.22;
+    const damp = 0.988;
     for (let j = 1; j < segY; j++) {
       for (let i = 1; i < segX; i++) {
         const k = j * W + i;
@@ -108,7 +204,6 @@ export class WaterPond {
         next[k] = (2 * cur[k] - prev[k] + c2 * lap) * damp;
       }
     }
-    // absorbing boundary
     for (let i = 0; i <= segX; i++) {
       next[i] = cur[i] * 0.6;
       next[segY * W + i] = cur[segY * W + i] * 0.6;
@@ -117,7 +212,6 @@ export class WaterPond {
       next[j * W] = cur[j * W] * 0.6;
       next[j * W + segX] = cur[j * W + segX] * 0.6;
     }
-    // rotate buffers
     this.prev = cur;
     this.cur = next;
     this.next = prev;
@@ -126,8 +220,17 @@ export class WaterPond {
   _sync() {
     const attr = this.geometry.attributes.position;
     const arr = attr.array;
-    for (let k = 0; k < this.cur.length; k++) {
-      arr[k * 3 + 1] = Math.max(-0.32, Math.min(0.32, this.cur[k]));
+    for (let vi = 0; vi < this.baseXZ.length / 2; vi++) {
+      const x = this.baseXZ[vi * 2], z = this.baseXZ[vi * 2 + 1];
+      const gx = (x / this.simHalf.x + 0.5) * this.segX;
+      const gy = (z / this.simHalf.z + 0.5) * this.segY;
+      const i0 = Math.max(0, Math.min(this.segX - 1, Math.floor(gx)));
+      const j0 = Math.max(0, Math.min(this.segY - 1, Math.floor(gy)));
+      const tx = gx - i0, ty = gy - j0;
+      const W = this.segX + 1;
+      const h00 = this.cur[j0 * W + i0], h10 = this.cur[j0 * W + i0 + 1];
+      const h01 = this.cur[(j0 + 1) * W + i0], h11 = this.cur[(j0 + 1) * W + i0 + 1];
+      arr[vi * 3 + 1] = (h00 * (1 - tx) + h10 * tx) * (1 - ty) + (h01 * (1 - tx) + h11 * tx) * ty;
     }
     attr.needsUpdate = true;
     this.geometry.computeVertexNormals();

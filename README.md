@@ -1,8 +1,6 @@
 # Hanami Play · 花見の遊庭
 
-An interactive floating-garden scene: **drag across the koi pond to stir the water** while sakura petals drift down around you.
-
-Built with three.js and a small wave-equation water simulation. Everything runs in the browser with no build step.
+An interactive dusk garden: a koi pond you can stir with the mouse, surrounded by sakura trees, a pagoda, a torii gate and stone lanterns. Built with three.js at real-world scale (1 unit = 1 m), with fully procedural geometry and textures - no external assets.
 
 ## Controls
 
@@ -12,23 +10,50 @@ Built with three.js and a small wave-equation water simulation. Everything runs 
 | calm the water | press `R` or use the button |
 | orbit / zoom | drag the background / scroll |
 
-## How it works
+## Architecture
 
-- `js/water.js` — a damped 2D wave equation on a 72×52 heightfield, rendered as a displaced transparent surface. Pointer drags inject impulses; the surface propagates and decays the ripples.
-- `js/garden.js` — the environment: gradient dusk sky with image-based lighting, instanced sakura trees, a pagoda tower, torii, stone lanterns, koi, lily pads, floating lanterns, drifting petals and motes. Falling petals loop endlessly and are purely decorative.
-- `js/main.js` — renderer, camera controls, pointer interaction and the animation loop.
+```
+index.html          page shell, HUD, import map
+js/main.js          renderer, camera, pointer interaction, loop
+js/garden.js        orchestrator: pond outline, sky, sun, clouds, lights, path
+js/terrain.js       400 m terrain, layered ground shader, 120k instanced grass, path stones, fallen petals, distant hills
+js/flora.js         recursive sakura trees: swept tapered branches, root flare, bark, instanced five-petal blossoms
+js/pagoda.js        three-storey pagoda with tiled curved roofs, plaster walls, shoji windows
+js/structures.js    Myojin torii, ishidoro stone lanterns, floating paper lanterns
+js/pond.js          organic basin, shoreline rocks, lily pads, lotus, caustics, animated koi
+js/water.js         damped 2D wave equation on a heightfield, organic polar surface mesh
+js/petals.js        tumbling falling petals, dust motes, light shafts
+js/util.js          seeded RNG, value noise, canvas textures, normal maps, tube sweeping, geometry merging
+vendor/             three.js r186 + OrbitControls
+```
 
-## Inspired by NeDO
+## Simulation notes
 
-The project started from the principles of [Neural Deformable Optimizer (NeDO)](https://zhoujingyu.com/nedo/) ([code](https://github.com/zhojyu/nedo)): solve deformable scenes by iteratively minimizing an incremental potential (inertia + elastic energy + contacts). This build keeps the interactive-water part of that idea in a form that runs at 60 fps in a browser: the pond is a real-time heightfield simulation driven by your pointer, with no machine learning involved.
+- **Water** - a damped 2D wave equation on a rectangular heightfield (112×80). The rendered surface is a polar mesh whose boundary follows the pond's noise-perturbed spline, so the shoreline is organic while the physics stays simple. Pointer drags and petal impacts inject impulses.
+- **Petals** - instanced curved, notched, cupped petals 1.2-2.2 cm. They tumble with flutter, share a gusty wind field, and those that land on the pond spawn a ripple and drift on the surface.
+
+Inspired by [Neural Deformable Optimizer (NeDO)](https://zhoujingyu.com/nedo/) ([code](https://github.com/zhojyu/nedo)): iteratively minimizing an incremental potential over elastic and contact energies. This build is a classical real-time reinterpretation for the water surface - no machine learning.
+
+## Tunable constants
+
+| what | where |
+| --- | --- |
+| pond size | `js/garden.js` → `RX`, `RZ` |
+| sun direction | `js/garden.js` → `sunDir` |
+| fog density | `js/main.js` → `FogExp2` |
+| grass count / radius | `js/terrain.js` → `GRASS_COUNT`, `GRASS_RADIUS` |
+| falling petals | `js/petals.js` → `COUNT` |
+| water clarity | `js/water.js` → `material.opacity`, `roughness`, `normalScale` |
+| wave damping | `js/water.js` → `_wave()` → `c2`, `damp` |
+| tree shapes | `js/flora.js` → `TREE_LAYOUT` |
 
 ## Run locally
 
-ES modules need a server (browsers block module imports from `file://`):
+ES modules need a server:
 
 ```bash
 python -m http.server 8000
-# then open http://localhost:8000
+# open http://localhost:8000
 ```
 
 ## License
