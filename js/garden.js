@@ -699,7 +699,7 @@ export function createGarden(scene, renderer) {
     shape.bezierCurveTo(0.35, 0.28, 0.3, -0.28, 0, -0.5);
     shape.bezierCurveTo(-0.3, -0.28, -0.35, 0.28, 0, 0.5);
     const geo = new THREE.ShapeGeometry(shape, 6);
-    geo.scale(0.07, 0.07, 0.07);
+    geo.scale(0.05, 0.05, 0.05);
     for (let i = 0; i < 12; i++) {
       const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
         color: blossomPalette[i % blossomPalette.length], side: THREE.DoubleSide, roughness: 0.9,
@@ -752,7 +752,7 @@ export function createGarden(scene, renderer) {
     shape.bezierCurveTo(0.4, 0.3, 0.32, -0.3, 0, -0.55);
     shape.bezierCurveTo(-0.32, -0.3, -0.4, 0.3, 0, 0.55);
     const geo = new THREE.ShapeGeometry(shape, 8);
-    geo.scale(0.1, 0.1, 0.1);
+    geo.scale(0.06, 0.06, 0.06);
     petalMesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({
       color: 0xffffff, roughness: 0.85, side: THREE.DoubleSide, emissive: 0x8a3a55, emissiveIntensity: 0.16,
     }), PETALS);
@@ -761,7 +761,7 @@ export function createGarden(scene, renderer) {
       const p = {
         x: 0, z: 0, y: rr(0, 7),
         fall: rr(0.35, 0.75), sway: rr(0.15, 0.55), freq: rr(0.4, 1.1),
-        phase: rr(0, 6.28), spin: rr(-1.8, 1.8), spin2: rr(-1.8, 1.8), size: rr(0.6, 1.3),
+        phase: rr(0, 6.28), spin: rr(-1.8, 1.8), spin2: rr(-1.8, 1.8), size: rr(0.5, 1.0),
       };
       spawnPetal(p, true);
       petals.push(p);

@@ -82,6 +82,13 @@ export class WaterPond {
     return true;
   }
 
+  reset() {
+    this.cur.fill(0);
+    this.prev.fill(0);
+    this.next.fill(0);
+    this._sync();
+  }
+
   update(dt) {
     const steps = 2;
     const h = Math.min(dt, 0.05) / steps;
