@@ -59,9 +59,11 @@ const waterPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(
   new THREE.Vector3(0, 1, 0),
   new THREE.Vector3(0, WATER_LEVEL, 0),
 );
-const stirPoint = new THREE.Vector3();
-const stirLast = new THREE.Vector3();
-let stirring = false;
+const dragPlane = new THREE.Plane();
+const dragPoint = new THREE.Vector3();
+const cameraDir = new THREE.Vector3();
+let grabbingWater = false;
+let lastMoveTime = 0;
 
 function setPointer(event) {
   pointer.x = (event.clientX / innerWidth) * 2 - 1;
@@ -78,9 +80,12 @@ renderer.domElement.addEventListener('pointerdown', (event) => {
   setPointer(event);
   const p = waterPointAt();
   if (!p) return;
-  stirring = true;
-  stirLast.copy(p);
-  water.stir(p.x, p.z, 1.6);
+  if (!water.grabAt(p)) return;
+  camera.getWorldDirection(cameraDir);
+  dragPlane.setFromNormalAndCoplanarPoint(cameraDir.clone().negate(), p);
+  dragPoint.copy(p);
+  grabbingWater = true;
+  lastMoveTime = event.timeStamp;
   controls.enabled = false;
   renderer.domElement.setPointerCapture(event.pointerId);
   renderer.domElement.style.cursor = 'grabbing';
@@ -88,25 +93,22 @@ renderer.domElement.addEventListener('pointerdown', (event) => {
 
 renderer.domElement.addEventListener('pointermove', (event) => {
   setPointer(event);
-  if (!stirring) return;
-  const p = waterPointAt();
-  if (!p) return;
-  const speed = p.distanceTo(stirLast);
-  const steps = Math.min(6, 1 + Math.floor(speed / 0.05));
-  for (let i = 1; i <= steps; i++) {
-    stirPoint.copy(stirLast).lerp(p, i / steps);
-    water.stir(stirPoint.x, stirPoint.z, 0.5 + Math.min(1.2, speed * 1.5));
-  }
-  stirLast.copy(p);
+  if (!grabbingWater) return;
+  raycaster.setFromCamera(pointer, camera);
+  if (!raycaster.ray.intersectPlane(dragPlane, dragPoint)) return;
+  const dt = Math.min(0.05, Math.max(0.001, (event.timeStamp - lastMoveTime) / 1000));
+  lastMoveTime = event.timeStamp;
+  water.dragGrab(dragPoint.x, dragPoint.y, dragPoint.z, dt);
 });
 
-function endStir() {
-  stirring = false;
+function endGrab() {
+  if (grabbingWater) water.releaseGrab();
+  grabbingWater = false;
   controls.enabled = true;
   renderer.domElement.style.cursor = 'grab';
 }
-renderer.domElement.addEventListener('pointerup', endStir);
-renderer.domElement.addEventListener('pointercancel', endStir);
+renderer.domElement.addEventListener('pointerup', endGrab);
+renderer.domElement.addEventListener('pointercancel', endGrab);
 renderer.domElement.style.cursor = 'grab';
 
 const calm = () => water.reset();

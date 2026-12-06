@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { canvasTex, normalMapFromHeight, heightCanvas } from './util.js';
 
+const h2Kick = 0.012;
+
 /**
  * WaterPond - an organic pond surface driven by a damped 2D wave equation.
  *
@@ -159,6 +161,51 @@ export class WaterPond {
     return this.center.y + h;
   }
 
+  /* -------- cloth-style grab: pull the surface, let the waves carry it -------- */
+  grabAt(point) {
+    if (!this.isInside(point.x, point.z)) return false;
+    const gx = (point.x / this.simHalf.x + 0.5) * this.segX;
+    const gy = (point.z / this.simHalf.z + 0.5) * this.segY;
+    this.grabState = {
+      cx: gx, cy: gy, lastX: point.x, lastZ: point.z,
+      target: Math.max(-0.4, Math.min(0.4, point.y - this.center.y)),
+      lastTarget: Math.max(-0.4, Math.min(0.4, point.y - this.center.y)),
+      vel: 0,
+    };
+    return true;
+  }
+
+  dragGrab(x, y, z, dt) {
+    const st = this.grabState;
+    if (!st) return;
+    st.cx = (x / this.simHalf.x + 0.5) * this.segX;
+    st.cy = (z / this.simHalf.z + 0.5) * this.segY;
+    const target = Math.max(-0.4, Math.min(0.4, y - this.center.y));
+    if (dt > 0) st.vel = (target - st.lastTarget) / dt;
+    st.lastTarget = target;
+    st.target = target;
+    const speed = Math.hypot(x - st.lastX, z - st.lastZ);
+    if (speed > 0.002) this.stir(x, z, Math.min(1.2, speed * 5) * 0.35);
+    st.lastX = x;
+    st.lastZ = z;
+  }
+
+  releaseGrab() {
+    const st = this.grabState;
+    if (!st) return;
+    const W = this.segX + 1;
+    const radius = 5;
+    for (let j = Math.max(1, Math.floor(st.cy - radius)); j <= Math.min(this.segY - 1, Math.ceil(st.cy + radius)); j++) {
+      for (let i = Math.max(1, Math.floor(st.cx - radius)); i <= Math.min(this.segX - 1, Math.ceil(st.cx + radius)); i++) {
+        const d = Math.hypot(i - st.cx, j - st.cy);
+        const w = Math.exp(-(d * d) / (radius * 0.5));
+        // cur - prev is the wave field's velocity term: subtracting from prev launches a wave
+        this.prev[j * W + i] -= st.vel * w * h2Kick;
+      }
+    }
+    this.grabState = null;
+  }
+
   stir(x, z, strength = 1) {
     if (!this.isInside(x, z)) return false;
     const gx = (x / this.simHalf.x + 0.5) * this.segX;
@@ -186,10 +233,45 @@ export class WaterPond {
     const steps = 2;
     const h = Math.min(dt, 0.05) / steps;
     for (let s = 0; s < steps; s++) this._wave();
+    if (this.grabState) this._grabPull();
+    this._constrain();
     this._sync();
     // drift the ripple normal map
     this.rippleNormal.offset.set(t * 0.02, t * 0.013);
     this.foam.material.opacity = 0.1 + Math.abs(Math.sin(t * 0.7)) * 0.06;
+  }
+
+  _grabPull() {
+    const st = this.grabState;
+    const W = this.segX + 1;
+    const radius = 5;
+    for (let j = Math.max(1, Math.floor(st.cy - radius)); j <= Math.min(this.segY - 1, Math.ceil(st.cy + radius)); j++) {
+      for (let i = Math.max(1, Math.floor(st.cx - radius)); i <= Math.min(this.segX - 1, Math.ceil(st.cx + radius)); i++) {
+        const d = Math.hypot(i - st.cx, j - st.cy);
+        const w = Math.exp(-(d * d) / (radius * 0.6));
+        const k = j * W + i;
+        this.cur[k] += (st.target - this.cur[k]) * w * 0.4;
+      }
+    }
+  }
+
+  /* cloth-like coherence: curvature smoothing + a hard slope limit so the
+     surface can never pull into thin stringy spikes */
+  _constrain() {
+    const { segX, segY, cur } = this;
+    const W = segX + 1;
+    const limit = 0.055;
+    for (let j = 1; j < segY; j++) {
+      for (let i = 1; i < segX; i++) {
+        const k = j * W + i;
+        const avg = (cur[k - 1] + cur[k + 1] + cur[k - W] + cur[k + W]) * 0.25;
+        cur[k] += (avg - cur[k]) * 0.12;
+        for (const n of [k - 1, k + 1, k - W, k + W]) {
+          const d = cur[n] - cur[k];
+          if (Math.abs(d) > limit) cur[k] += (Math.abs(d) - limit) * Math.sign(d) * 0.5;
+        }
+      }
+    }
   }
 
   _wave() {

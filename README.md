@@ -29,7 +29,7 @@ vendor/             three.js r186 + OrbitControls
 
 ## Simulation notes
 
-- **Water** - a damped 2D wave equation on a rectangular heightfield (112×80). The rendered surface is a polar mesh whose boundary follows the pond's noise-perturbed spline, so the shoreline is organic while the physics stays simple. Pointer drags and petal impacts inject impulses.
+- **Water** - a damped 2D wave equation on a rectangular heightfield (112×80) combined with a cloth-style constraint layer: curvature smoothing plus a hard slope limit keep the surface coherent (no stringy spikes), and you can grab the surface like fabric - pull it up or down - and release it to launch ripples. The rendered surface is a polar mesh whose boundary follows the pond's noise-perturbed spline, so the shoreline is organic while the physics stays simple.
 - **Petals** - instanced curved, notched, cupped petals 1.2-2.2 cm. They tumble with flutter, share a gusty wind field, and those that land on the pond spawn a ripple and drift on the surface.
 
 Inspired by [Neural Deformable Optimizer (NeDO)](https://zhoujingyu.com/nedo/) ([code](https://github.com/zhojyu/nedo)): iteratively minimizing an incremental potential over elastic and contact energies. This build is a classical real-time reinterpretation for the water surface - no machine learning.
