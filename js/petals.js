@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { makeRng, canvasTex } from './util.js';
 
-export function buildPetals(scene, { boundary, heightAt }) {
+export function buildPetals(scene, { pondSDF, heightAt }) {
   const { rand, rr } = makeRng(31415);
   const group = new THREE.Group();
   scene.add(group);

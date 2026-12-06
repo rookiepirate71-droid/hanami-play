@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { makeRng, fbm, canvasTex, normalMapFromHeight, heightCanvas, mergeGeometries } from './util.js';
 
-export function buildPond(scene, { boundary, heightAt, waterLevel, water }) {
+export function buildPond(scene, { pondSDF, boundary, heightAt, waterLevel }) {
   const { rand, rr } = makeRng(424242);
   const group = new THREE.Group();
   scene.add(group);
@@ -13,44 +13,6 @@ export function buildPond(scene, { boundary, heightAt, waterLevel, water }) {
     [1.0, 0.04], [0.985, -0.14], [0.95, -0.38], [0.9, -0.62],
     [0.8, -0.84], [0.6, -0.98], [0.3, -1.06], [0.0, -1.1],
   ];
-
-  /* ---------------- basin (sloped banks, wet rim, silt bottom) ---------------- */
-  {
-    const pos = [], col = [], idx = [];
-    const cRim = new THREE.Color(0x3c3228);
-    const cBank = new THREE.Color(0x55503f);
-    const cSilt = new THREE.Color(0x2c3a30);
-    const tmp = new THREE.Color();
-    const rings = profile.length;
-    for (let r = 0; r < rings; r++) {
-      const [f, y] = profile[r];
-      for (let s = 0; s <= SECTORS; s++) {
-        const th = (s / SECTORS) * Math.PI * 2;
-        const b = boundary(th);
-        pos.push(b.x * f, y, b.y * f);
-        tmp.copy(r === 0 ? cRim : cBank).lerp(cSilt, THREE.MathUtils.smoothstep(-y, 0.2, 1.0));
-        tmp.multiplyScalar(0.85 + fbm(Math.cos(th) * 3, r * 1.7, 2) * 0.3);
-        col.push(tmp.r, tmp.g, tmp.b);
-      }
-    }
-    for (let r = 0; r < rings - 1; r++) {
-      for (let s = 0; s < SECTORS; s++) {
-        const a = r * (SECTORS + 1) + s;
-        const b = a + SECTORS + 1;
-        idx.push(a, a + 1, b, b, a + 1, b + 1);
-      }
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    geo.setIndex(idx);
-    geo.computeVertexNormals();
-    const basin = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 1, side: THREE.DoubleSide,
-    }));
-    basin.receiveShadow = true;
-    group.add(basin);
-  }
 
   /* ---------------- caustics on the bottom ---------------- */
   {
@@ -72,8 +34,8 @@ export function buildPond(scene, { boundary, heightAt, waterLevel, water }) {
       depthWrite: false,
     }));
     m.rotation.x = -Math.PI / 2;
-    m.position.y = -1.02;
-    m.scale.set(4.4, 3.0, 1);
+    m.position.y = -1.0;
+    m.scale.set(3.4, 2.3, 1);
     m.userData.tex = causticTex;
     group.add(m);
     group.userData.caustics = m;
@@ -91,13 +53,9 @@ export function buildPond(scene, { boundary, heightAt, waterLevel, water }) {
       const b = boundary(th);
       const atBank = rand() < 0.55;
       const f = atBank ? rr(0.93, 1.03) : rr(0.1, 0.85);
-      let y;
-      if (atBank) y = rr(-0.12, 0.03);
-      else {
-        const rf = Math.min(1, f);
-        y = -0.1 - (1 - rf) * 0.95 + rr(-0.02, 0.02);
-      }
-      dummy.position.set(b.x * f + rr(-0.05, 0.05), y, b.y * f + rr(-0.05, 0.05));
+      const px = b.x * f + rr(-0.05, 0.05), pz = b.y * f + rr(-0.05, 0.05);
+      const y = heightAt(px, pz) + rr(0.0, 0.035);
+      dummy.position.set(px, y, pz);
       dummy.rotation.set(rr(0, 3), rr(0, 3), rr(0, 3));
       const sc = atBank ? rr(0.03, 0.09) : rr(0.02, 0.06);
       dummy.scale.set(sc * rr(0.8, 1.4), sc * rr(0.5, 0.9), sc * rr(0.8, 1.4));
@@ -135,7 +93,7 @@ export function buildPond(scene, { boundary, heightAt, waterLevel, water }) {
   function placeRock(th, f, size, sink) {
     const b = boundary(th);
     const x = b.x * f, z = b.y * f;
-    const y = Math.max(heightAt(x, z), -0.05) * 0 + (f >= 1 ? 0 : -0.05) - sink;
+    const y = heightAt(x, z) + 0.02 - sink * 0.5;
     const m = new THREE.Mesh(rockGeos[Math.floor(rand() * rockGeos.length)], rockMats[Math.floor(rand() * rockMats.length)]);
     m.position.set(x, y, z);
     m.rotation.set(rr(-0.3, 0.3), rr(0, Math.PI * 2), rr(-0.3, 0.3));
@@ -161,28 +119,6 @@ export function buildPond(scene, { boundary, heightAt, waterLevel, water }) {
   }
   // gravel
   for (let i = 0; i < 90; i++) placeRock(rand() * Math.PI * 2, rr(0.99, 1.05), rr(0.04, 0.1), rr(0.02, 0.06));
-
-  // wet mud strip between rocks and water
-  {
-    const pos = [], idx = [];
-    for (let s = 0; s <= SECTORS; s++) {
-      const th = (s / SECTORS) * Math.PI * 2;
-      const b = boundary(th);
-      pos.push(b.x * 0.965, 0.01, b.y * 0.965);
-      pos.push(b.x * 1.045, 0.03, b.y * 1.045);
-    }
-    for (let s = 0; s < SECTORS; s++) {
-      const a = s * 2;
-      idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    const mud = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x3b3026, roughness: 0.65 }));
-    mud.receiveShadow = true;
-    group.add(mud);
-  }
 
   /* ---------------- lily pads + lotus blooms ---------------- */
   {
@@ -226,6 +162,7 @@ export function buildPond(scene, { boundary, heightAt, waterLevel, water }) {
       m.rotation.z = rr(0, 6.28);
       m.position.set(x, waterLevel + 0.015, z);
       m.receiveShadow = true;
+      m.name = 'lily-pad';
       group.add(m);
       pads.push({ m, x, z, phase: rr(0, 6.28) });
     }
@@ -382,6 +319,7 @@ export function buildPond(scene, { boundary, heightAt, waterLevel, water }) {
     }
 
     const group = new THREE.Group();
+    group.name = 'koi';
     group.add(g);
     group.scale.setScalar(size);
     scene.add(group);
@@ -389,7 +327,7 @@ export function buildPond(scene, { boundary, heightAt, waterLevel, water }) {
     kois.push({
       group, g, geo, base, body, tail, pectorals, speed, dir,
       phase: rr(0, Math.PI * 2), radius: rr(0.55, 0.8), off: rr(0, 10),
-      depth: rr(-0.42, -0.18), size,
+      depth: rr(-0.62, -0.28), size,
     });
   }
   [
@@ -408,8 +346,9 @@ export function buildPond(scene, { boundary, heightAt, waterLevel, water }) {
       const a = k.phase;
       const b = boundary(a);
       const rr2 = k.radius;
-      const x = Math.cos(a) * b.x * 0 + b.x * rr2;
+      const x = b.x * rr2;
       const z = b.y * rr2;
+      if (pondSDF && pondSDF(x, z) > -0.5) { k.radius = Math.max(0.15, k.radius - 0.05); }
       k.group.position.set(x, k.depth + Math.sin(t * 0.8 + k.off) * 0.04, z);
       const vx = -Math.sin(a) * rr2 * k.dir;
       const vz = Math.cos(a) * k.dir * rr2 * 0.75;

@@ -46,6 +46,7 @@ const water = new WaterPond({
   simHalf: { x: 7.0, z: 5.0 },
 });
 scene.add(water.mesh);
+scene.add(water.mesh2);
 scene.add(water.foam);
 water.stir(-1.6, 0.8, 0.9);
 water.stir(1.4, -1.0, 0.7);
@@ -111,6 +112,21 @@ renderer.domElement.addEventListener('pointerup', endGrab);
 renderer.domElement.addEventListener('pointercancel', endGrab);
 renderer.domElement.style.cursor = 'grab';
 
+/* debug camera presets (keys 1-4) */
+const VIEWS = {
+  1: { pos: [13, 8, 16], target: [0, 1, -1] },
+  2: { pos: [0, 18, 0.01], target: [0, 0, 0] },
+  3: { pos: [-7.5, 3.2, 4.5], target: [-11, 4.2, 0] },
+  4: { pos: [5.5, 3.0, -4.0], target: [0, 2.2, -8.4] },
+};
+addEventListener('keydown', (e) => {
+  const view = VIEWS[e.key];
+  if (!view) return;
+  camera.position.set(...view.pos);
+  controls.target.set(...view.target);
+  controls.update();
+});
+
 const calm = () => water.reset();
 addEventListener('keydown', (e) => { if (e.key === 'r' || e.key === 'R') calm(); });
 document.getElementById('reset').addEventListener('click', calm);
@@ -118,6 +134,8 @@ document.getElementById('reset').addEventListener('click', calm);
 /* ------------------------------------------------------------------ */
 /*  animate                                                           */
 /* ------------------------------------------------------------------ */
+window.__debug = { scene, camera, renderer, controls, water, garden, raycaster, THREE };
+
 let frames = 0;
 function animate() {
   timer.update();

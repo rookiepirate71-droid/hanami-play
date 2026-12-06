@@ -1,40 +1,46 @@
 import * as THREE from 'three';
-import { canvasTex, fbm, makeRng } from './util.js';
+import { fbm, makeRng } from './util.js';
 import { buildTerrain } from './terrain.js';
 import { buildTrees, TREE_LAYOUT } from './flora.js';
 import { buildStructures } from './structures.js';
 import { buildPond } from './pond.js';
 import { buildPetals } from './petals.js';
-import { buildPagoda } from './pagoda.js';
 
-export const WATER_LEVEL = -0.16;
+export const WATER_LEVEL = -0.12;
+export const POND = { RX: 5.0, RZ: 3.25 };
+
+/* one source of truth for the pond outline: a kidney-shaped, noise-perturbed
+   spline. sdf < 0 inside. */
+export function pondBoundary(th) {
+  const wob = 1
+    + Math.sin(th * 3 + 1.7) * 0.07
+    + Math.sin(th * 5 - 0.6) * 0.045
+    + Math.sin(th * 2 + 4.1) * 0.08;
+  const kidney = 1 - Math.pow(Math.max(0, Math.sin(th - 0.6)), 4) * 0.16;
+  return new THREE.Vector2(Math.cos(th) * POND.RX * wob * kidney, Math.sin(th) * POND.RZ * wob * kidney);
+}
+export function pondSDF(x, z) {
+  const th = Math.atan2(z, x);
+  const b = pondBoundary(th);
+  return Math.hypot(x, z) - Math.hypot(b.x, b.y);
+}
 
 export function createGarden(scene, renderer) {
   const { rand, rr } = makeRng(13579);
+  const isInsidePond = (x, z, margin = 0) => pondSDF(x, z) < -margin;
 
-  /* ---------------- pond outline ---------------- */
-  const RX = 4.6, RZ = 3.1;
-  const boundary = (th) => {
-    const wob = 1
-      + Math.sin(th * 3 + 1.7) * 0.07
-      + Math.sin(th * 5 - 0.6) * 0.045
-      + Math.sin(th * 2 + 4.1) * 0.08;
-    const kidney = 1 - Math.pow(Math.max(0, Math.sin(th - 0.6)), 4) * 0.16;
-    return new THREE.Vector2(Math.cos(th) * RX * wob * kidney, Math.sin(th) * RZ * wob * kidney);
-  };
-  const isInsidePond = (x, z, margin = 0) => {
-    const th = Math.atan2(z, x);
-    const b = boundary(th);
-    return Math.hypot(x, z) <= Math.hypot(b.x, b.y) - margin;
-  };
-
-  /* ---------------- path ---------------- */
+  /* ---------------- path: foreground-left to the torii, clear of the bank ---------------- */
   const pathCurve = new THREE.CatmullRomCurve3([
-    [-0.8, 13.5], [1.8, 10.5], [4.2, 8.0], [5.9, 5.2], [6.4, 2.2],
-    [6.0, -0.8], [4.9, -3.6], [3.3, -5.8], [1.7, -7.2], [0.4, -7.9],
+    [-7.5, 12.0], [-6.6, 8.5], [-6.0, 5.5], [-7.0, 3.0], [-7.2, 0.0],
+    [-6.8, -2.5], [-5.6, -5.0], [-3.8, -6.8], [-1.6, -7.8], [0, -8.2],
   ].map(([x, z]) => new THREE.Vector3(x, 0, z)));
+  // verify clearance
+  for (let i = 0; i <= 40; i++) {
+    const p = pathCurve.getPoint(i / 40);
+    console.assert(pondSDF(p.x, p.z) >= 1.2, `path point (${p.x.toFixed(1)}, ${p.z.toFixed(1)}) is closer than 1.2 m to the pond bank`);
+  }
 
-  /* ---------------- sky, sun, clouds, stars ---------------- */
+  /* ---------------- sky ---------------- */
   const cTop = new THREE.Color(0x3b4374), cMid = new THREE.Color(0xa08cc0);
   const cHor = new THREE.Color(0xffd2bd), cBot = new THREE.Color(0x463650);
   function makeSkyMesh(radius) {
@@ -58,7 +64,6 @@ export function createGarden(scene, renderer) {
 
   const sunDir = new THREE.Vector3(-0.55, 0.28, -0.72).normalize();
 
-  /* image-based lighting from the sky */
   {
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envScene = new THREE.Scene();
@@ -102,7 +107,7 @@ export function createGarden(scene, renderer) {
   sunCore.position.copy(sun.position);
   scene.add(sunCore);
 
-  /* soft layered clouds */
+  /* clouds */
   {
     const cloudTex = (() => {
       const c = document.createElement('canvas');
@@ -158,11 +163,12 @@ export function createGarden(scene, renderer) {
   key.position.copy(sunDir).multiplyScalar(60);
   key.castShadow = true;
   key.shadow.mapSize.set(4096, 4096);
-  key.shadow.camera.left = -14; key.shadow.camera.right = 14;
-  key.shadow.camera.top = 14; key.shadow.camera.bottom = -14;
-  key.shadow.camera.near = 10; key.shadow.camera.far = 130;
-  key.shadow.bias = -0.0002;
-  key.shadow.normalBias = 0.015;
+  // fit the shadow camera to the whole hero area (50 x 50 m) so nothing clips
+  key.shadow.camera.left = -25; key.shadow.camera.right = 25;
+  key.shadow.camera.top = 25; key.shadow.camera.bottom = -25;
+  key.shadow.camera.near = 20; key.shadow.camera.far = 110;
+  key.shadow.bias = -0.0001;
+  key.shadow.normalBias = 0.02;
   scene.add(key);
   key.target.position.set(0, 0, 0);
   scene.add(key.target);
@@ -171,17 +177,40 @@ export function createGarden(scene, renderer) {
   scene.add(rim);
 
   /* ---------------- world ---------------- */
-  const terrain = buildTerrain(scene, { trees: TREE_LAYOUT, isInsidePond, pathCurve });
-  buildTrees(scene, { heightAt: terrain.heightAt });
-  buildPagoda(scene, { heightAt: terrain.heightAt, x: -6.4, z: 0.8, rotation: 1.1, scale: 1.7 });
-  const structures = buildStructures(scene, { heightAt: terrain.heightAt, waterLevelAt: () => WATER_LEVEL });
-  const pond = buildPond(scene, { boundary, heightAt: terrain.heightAt, waterLevel: WATER_LEVEL });
-  const petals = buildPetals(scene, { boundary, heightAt: terrain.heightAt });
+  const terrain = buildTerrain(scene, { trees: TREE_LAYOUT, pondSDF, pathCurve });
+  const flora = buildTrees(scene, { heightAt: terrain.heightAt });
+  const structures = buildStructures(scene, { heightAt: terrain.heightAt, boundary: pondBoundary });
+  const pond = buildPond(scene, { pondSDF, boundary: pondBoundary, heightAt: terrain.heightAt, waterLevel: WATER_LEVEL });
+  const petals = buildPetals(scene, { pondSDF, heightAt: terrain.heightAt });
+
+  /* ---------------- physical sanity checks ---------------- */
+  const floorY = terrain.heightAt(0, 0);
+  console.assert(WATER_LEVEL - floorY >= 0.7, `water (${WATER_LEVEL}) must be at least 0.7 m above the pond floor (${floorY.toFixed(2)})`);
+  for (let i = 0; i < 32; i++) {
+    const th = (i / 32) * Math.PI * 2;
+    const b = pondBoundary(th);
+    const bankY = terrain.heightAt(b.x * 0.999, b.y * 0.999);
+    console.assert(WATER_LEVEL < bankY, `water must sit below the bank everywhere (theta ${th.toFixed(2)}: bank ${bankY.toFixed(2)})`);
+  }
+
+  /* ---------------- scale audit ---------------- */
+  const audit = {
+    torii: structures.toriiHeight,
+    'large lantern': structures.largeLanternHeight,
+    'small lantern': structures.smallLanternHeight,
+    'sakura trees': flora.treeHeights.map((h) => +h.toFixed(1)).join(' / ') + ' m',
+    'pond rocks': '0.04 - 0.7 m',
+    grass: '0.10 - 0.25 m',
+    'stepping stones': '0.3 - 0.6 m',
+    'pond size': '10 x 6.5 m',
+  };
+  console.table(audit);
 
   return {
-    boundary,
+    boundary: pondBoundary,
+    sdf: pondSDF,
     isInsidePond,
-    POND: { RX, RZ },
+    POND,
     update(t, dt, water) {
       terrain.update(t, dt);
       structures.update(t, dt, water);

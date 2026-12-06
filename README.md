@@ -14,15 +14,16 @@ An interactive dusk garden: a koi pond you can stir with the mouse, surrounded b
 
 ```
 index.html          page shell, HUD, import map
-js/main.js          renderer, camera, pointer interaction, loop
-js/garden.js        orchestrator: pond outline, sky, sun, clouds, lights, path
-js/terrain.js       400 m terrain, layered ground shader, 120k instanced grass, path stones, fallen petals, distant hills
-js/flora.js         recursive sakura trees: swept tapered branches, root flare, bark, instanced five-petal blossoms
-js/pagoda.js        three-storey pagoda with tiled curved roofs, plaster walls, shoji windows
-js/structures.js    Myojin torii, ishidoro stone lanterns, floating paper lanterns
-js/pond.js          organic basin, shoreline rocks, lily pads, lotus, caustics, animated koi
-js/water.js         damped 2D wave equation on a heightfield, organic polar surface mesh
-js/petals.js        tumbling falling petals, dust motes, light shafts
+leaf.html           sakura leaf viewer (linked from the garden)
+js/main.js          renderer, camera, pointer interaction, camera debug presets (keys 1-4), loop
+js/garden.js        orchestrator: pond SDF (single source of truth), sky, sun, clouds, lights, path, sanity asserts, scale audit
+js/terrain.js       graded 640 m radial terrain carved by the pond SDF, layered ground colours, 120k grass ribbons, stepping-stone path, fallen petals, hills
+js/flora.js         recursive sakura: Catmull-Rom swept tapered tubes, root-flare radius profile, instanced five-petal blossoms + cluster cards
+js/structures.js    Myojin torii (4.2 m) and ishidoro stone lanterns (1.6 m large / 0.5 m small)
+js/pond.js          bank rocks in three tiers, pebbles, lily pads, lotus, caustics, animated patterned koi
+js/water.js         damped wave equation + cloth-style grab and slope constraints, organic polar surface
+js/petals.js        tumbling falling petals that land on the water, dust motes, light shafts
+js/leaf.js          procedural sakura leaf used by leaf.html
 js/util.js          seeded RNG, value noise, canvas textures, normal maps, tube sweeping, geometry merging
 vendor/             three.js r186 + OrbitControls
 ```

@@ -43,7 +43,7 @@ export class WaterPond {
     this.baseXZ[0] = 0; this.baseXZ[1] = 0;
     uv[0] = 0; uv[1] = 0;
     for (let i = 1; i <= R; i++) {
-      const f = i / R;
+      const f = (i / R) * (i === R ? 1.012 : 1); // 3-4 cm tucked under the bank, no gap
       for (let s = 0; s < S; s++) {
         const th = (s / S) * Math.PI * 2;
         const b = boundary(th);
@@ -107,9 +107,26 @@ export class WaterPond {
     });
 
     this.mesh = new THREE.Mesh(geo, this.material);
+    this.mesh.name = 'water';
     this.mesh.position.copy(this.center);
     this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
+
+    // a second very transparent layer with an opposing normal scroll
+    // approximates dual-layer ripple normals without a custom shader
+    const ripple2 = rippleNormal.clone();
+    ripple2.needsUpdate = true;
+    ripple2.repeat.set(5, 4);
+    this.rippleNormal2 = ripple2;
+    this.material2 = new THREE.MeshPhysicalMaterial({
+      color: 0x7fb4bd, roughness: 0.04, metalness: 0.25, transparent: true, opacity: 0.18,
+      clearcoat: 1, clearcoatRoughness: 0.05,
+      normalMap: ripple2, normalScale: new THREE.Vector2(0.28, 0.28),
+      depthWrite: false,
+    });
+    this.mesh2 = new THREE.Mesh(geo, this.material2);
+    this.mesh2.position.copy(this.center).add(new THREE.Vector3(0, 0.004, 0));
+    this.mesh2.frustumCulled = false;
 
     /* ---------- shoreline foam ---------- */
     {
@@ -236,8 +253,9 @@ export class WaterPond {
     if (this.grabState) this._grabPull();
     this._constrain();
     this._sync();
-    // drift the ripple normal map
+    // drift the ripple normal maps in opposite directions
     this.rippleNormal.offset.set(t * 0.02, t * 0.013);
+    this.rippleNormal2.offset.set(-t * 0.016, t * 0.019);
     this.foam.material.opacity = 0.1 + Math.abs(Math.sin(t * 0.7)) * 0.06;
   }
 

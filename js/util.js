@@ -153,7 +153,7 @@ export function mergeGeometries(geos) {
 }
 
 /** sweep a tapered tube along a polyline with parallel-transport frames */
-export function sweepTube(points, radii, radial = 8, uvVScale = 1) {
+export function sweepTube(points, radii, radial = 8, uvVScale = 1, radiusMod = null) {
   const pos = [], nor = [], uv = [], idx = [];
   const n = points.length;
   const normal = new THREE.Vector3(1, 0, 0);
@@ -173,7 +173,8 @@ export function sweepTube(points, radii, radial = 8, uvVScale = 1) {
     for (let j = 0; j <= radial; j++) {
       const a = (j / radial) * Math.PI * 2;
       const dir = normal.clone().multiplyScalar(Math.cos(a)).addScaledVector(binormal, Math.sin(a));
-      pos.push(points[i].x + dir.x * radii[i], points[i].y + dir.y * radii[i], points[i].z + dir.z * radii[i]);
+      const R = radii[i] * (radiusMod ? radiusMod(i, a, points[i]) : 1);
+      pos.push(points[i].x + dir.x * R, points[i].y + dir.y * R, points[i].z + dir.z * R);
       nor.push(dir.x, dir.y, dir.z);
       uv.push(j / radial, lengths[i] * uvVScale);
     }
